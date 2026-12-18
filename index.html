@@ -575,7 +575,8 @@
               ↑ Đẩy dữ liệu lên Sheet
             </button>
           </div>
-          <p id="setLastSync" class="text-[11px] text-slate-400">Chưa đồng bộ lần nào.</p>
+          <p id="setLastSync" class="text-[11px] text-slate-500">Chưa đồng bộ lần nào.</p>
+          <p id="setSyncErrorLog" class="hidden text-[11px] text-rose-600 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2 break-words"></p>
         </div>
 
         <!-- 2. Gemini API Key (tùy chọn) -->
@@ -601,15 +602,28 @@
 
         <!-- 4. Sao lưu & Khôi phục JSON thủ công -->
         <div class="space-y-2 pt-3 border-t border-slate-100">
-          <label class="text-xs font-bold text-slate-800 block">4. Sao lưu / Khôi phục thủ công (JSON)</label>
-          <div class="grid grid-cols-2 gap-2">
-            <button id="btnCopyJson" type="button" class="py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-semibold active:scale-95 transition">📋 Copy JSON</button>
-            <button id="btnToggleRestore" type="button" class="py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-semibold active:scale-95 transition">📥 Dán khôi phục</button>
+          <label class="text-xs font-bold text-slate-800 block">4. Sao lưu / Khôi phục & Xóa dữ liệu</label>
+          <div class="grid grid-cols-3 gap-2">
+            <button id="btnCopyJson" type="button" class="py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-semibold active:scale-95 transition">📋 Copy</button>
+            <button id="btnDownloadJson" type="button" class="py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-semibold active:scale-95 transition">⬇️ Tải JSON</button>
+            <button id="btnToggleRestore" type="button" class="py-2.5 rounded-2xl bg-slate-100 text-slate-700 text-xs font-semibold active:scale-95 transition">📥 Khôi phục</button>
           </div>
           <div id="restoreBox" class="hidden space-y-2 pt-1">
             <textarea id="restoreTextarea" rows="3" placeholder="Dán chuỗi JSON đã sao lưu vào đây..."
               class="w-full p-2.5 text-[11px] rounded-xl bg-slate-50 border border-slate-200 focus:outline-none"></textarea>
             <button id="btnConfirmRestore" type="button" class="w-full py-2 rounded-xl bg-emerald-600 text-white text-xs font-bold">Xác nhận khôi phục</button>
+          </div>
+          <div class="pt-1">
+            <button id="btnResetAll" type="button" class="w-full py-2.5 rounded-2xl bg-rose-50 text-rose-600 border border-rose-200 text-xs font-bold active:scale-95 transition">
+              🗑️ Xóa toàn bộ dữ liệu trên máy
+            </button>
+            <div id="resetConfirmBox" class="hidden mt-2 p-3 rounded-2xl bg-rose-50 border border-rose-200 space-y-2">
+              <p class="text-[11px] text-rose-700 font-medium">Bạn chắc chắn muốn xóa trắng toàn bộ giao dịch & kế hoạch trên máy này?</p>
+              <div class="grid grid-cols-2 gap-2">
+                <button id="btnCancelReset" type="button" class="py-2 rounded-xl bg-white text-slate-600 text-xs font-semibold border border-slate-200">Hủy</button>
+                <button id="btnConfirmReset" type="button" class="py-2 rounded-xl bg-rose-600 text-white text-xs font-bold">Xóa ngay</button>
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -694,12 +708,32 @@
       return (localStorage.getItem(KEY_SHEET_URL) || '').trim();
     }
 
-    function setSyncStatus(status) {
+    function getTimeHHMM() {
+      const d = new Date();
+      return String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0');
+    }
+
+    function setSyncStatus(status, detail = '') {
       const el = document.getElementById('syncPillText');
-      if (status === 'synced') el.textContent = '🟢 Đã đồng bộ';
-      else if (status === 'syncing') el.textContent = '🔄 Đang đồng bộ';
-      else if (status === 'error') el.textContent = '🔴 Lỗi đồng bộ';
-      else el.textContent = '⚪ Chưa nối Sheet';
+      const errBox = document.getElementById('setSyncErrorLog');
+      if (status === 'synced') {
+        el.textContent = `🟢 Đã đồng bộ ${detail || getTimeHHMM()}`;
+        errBox.classList.add('hidden');
+      } else if (status === 'syncing') {
+        el.textContent = '🟡 Đang đồng bộ...';
+      } else if (status === 'empty') {
+        el.textContent = '🟡 Sheet đang trống';
+        errBox.classList.add('hidden');
+      } else if (status === 'error') {
+        el.textContent = `🔴 Lỗi: ${detail ? detail.slice(0, 22) : 'Đồng bộ'}`;
+        if (detail) {
+          errBox.textContent = `Chi tiết lỗi: ${detail}`;
+          errBox.classList.remove('hidden');
+        }
+      } else {
+        el.textContent = '⚪ Chưa nối Sheet';
+        errBox.classList.add('hidden');
+      }
     }
 
     function updateBannerVisibility() {
@@ -718,23 +752,93 @@
       }
       setSyncStatus('syncing');
       try {
-        const res = await fetch(url, { method: 'GET' });
+        const sep = url.includes('?') ? '&' : '?';
+        const res = await fetch(`${url}${sep}t=${Date.now()}`, {
+          method: 'GET',
+          redirect: 'follow'
+        });
         if (!res.ok) throw new Error('HTTP ' + res.status);
-        const data = await res.json();
-        if (data && data.ok && data.state && typeof data.state === 'object') {
-          state = { ...createBlankState(), ...data.state };
-          localStorage.setItem(KEY_STATE, JSON.stringify(state));
-          renderAll();
-          setSyncStatus('synced');
-          const tStr = data.updatedAt ? new Date(data.updatedAt).toLocaleTimeString('vi-VN') : new Date().toLocaleTimeString('vi-VN');
-          document.getElementById('setLastSync').textContent = `Đã tải từ Sheet lúc ${tStr}`;
-          if (showNotify) showToast('Đã tải dữ liệu mới nhất từ Google Sheet!');
+        const rawText = (await res.text()).trim();
+
+        // Xử lý mượt khi Google Sheet mới tinh trả về rỗng hoặc '{}'
+        if (!rawText || rawText === '{}' || rawText === '""') {
+          setSyncStatus('empty');
+          document.getElementById('setLastSync').textContent = 'Sheet đang trống — bấm "Đẩy dữ liệu lên Sheet" để khởi tạo.';
+          if (showNotify) showToast('Sheet đang trống — bấm Đẩy dữ liệu lên Sheet để khởi tạo');
           return true;
         }
-        throw new Error('Dữ liệu Sheet chưa hợp lệ');
+
+        const data = JSON.parse(rawText);
+        if (data && data.error) throw new Error(data.error);
+
+        // Hỗ trợ cả định dạng bọc { state: {...} } lẫn object state trực tiếp
+        const incomingState = (data && data.state && typeof data.state === 'object')
+          ? data.state
+          : (data && typeof data === 'object' && Object.keys(data).length > 0 ? data : null);
+
+        if (!incomingState) {
+          setSyncStatus('empty');
+          document.getElementById('setLastSync').textContent = 'Sheet đang trống — bấm "Đẩy dữ liệu lên Sheet" để khởi tạo.';
+          if (showNotify) showToast('Sheet đang trống — bấm Đẩy dữ liệu lên Sheet để khởi tạo');
+          return true;
+        }
+
+        state = { ...createBlankState(), ...incomingState };
+        localStorage.setItem(KEY_STATE, JSON.stringify(state));
+        renderAll();
+        const hhmm = getTimeHHMM();
+        setSyncStatus('synced', hhmm);
+        document.getElementById('setLastSync').textContent = `Đã tải từ Sheet lúc ${hhmm}`;
+        if (showNotify) showToast('Đã tải dữ liệu mới nhất từ Google Sheet!');
+        return true;
       } catch (err) {
-        setSyncStatus('error');
-        if (showNotify) showToast('Không tải được Sheet. Kiểm tra lại link & quyền truy cập.');
+        const msg = err && err.message ? err.message : 'Không thể kết nối';
+        setSyncStatus('error', msg);
+        if (showNotify) showToast('Lỗi tải Sheet: ' + msg);
+        return false;
+      }
+    }
+
+    function schedulePushToSheet() {
+      if (!getSheetUrl()) return;
+      clearTimeout(syncTimer);
+      setSyncStatus('syncing');
+      syncTimer = setTimeout(() => pushToSheet(false), 700);
+    }
+
+    async function pushToSheet(showNotify = false) {
+      const url = getSheetUrl();
+      if (!url) {
+        setSyncStatus('none');
+        if (showNotify) showToast('Vui lòng dán link Apps Script trước');
+        return false;
+      }
+      setSyncStatus('syncing');
+      try {
+        // BẮT BUỘC dùng text/plain;charset=utf-8 và redirect: 'follow' để tránh lỗi CORS của Apps Script
+        const res = await fetch(url, {
+          method: 'POST',
+          redirect: 'follow',
+          headers: { 'Content-Type': 'text/plain;charset=utf-8' },
+          body: JSON.stringify({ state, transactions: state.transactions, updatedAt: new Date().toISOString() })
+        });
+        if (!res.ok) throw new Error('HTTP ' + res.status);
+        const rawText = (await res.text()).trim();
+        let data = {};
+        try { data = rawText ? JSON.parse(rawText) : { ok: true }; } catch { data = { ok: true }; }
+
+        if (data && (data.ok || data.status === 'ok')) {
+          const hhmm = getTimeHHMM();
+          setSyncStatus('synced', hhmm);
+          document.getElementById('setLastSync').textContent = `Đã đồng bộ lên Sheet lúc ${hhmm}`;
+          if (showNotify) showToast('Đã đẩy dữ liệu lên Google Sheet!');
+          return true;
+        }
+        throw new Error(data.message || data.error || 'Phản hồi Sheet không hợp lệ');
+      } catch (err) {
+        const msg = err && err.message ? err.message : 'Lỗi kết nối';
+        setSyncStatus('error', msg);
+        if (showNotify) showToast('Lỗi đẩy dữ liệu: ' + msg);
         return false;
       }
     }
@@ -1642,6 +1746,18 @@
         document.body.removeChild(ta);
         showToast('Đã copy chuỗi JSON sao lưu');
       });
+      document.getElementById('btnDownloadJson').addEventListener('click', () => {
+        const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json;charset=utf-8;' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `So_Quy_Tet_2027_${getTodayISO()}.json`;
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        URL.revokeObjectURL(url);
+        showToast('Đã tải file sao lưu JSON');
+      });
       document.getElementById('btnToggleRestore').addEventListener('click', () => {
         document.getElementById('restoreBox').classList.toggle('hidden');
       });
@@ -1656,6 +1772,19 @@
         } catch {
           showToast('Chuỗi JSON không hợp lệ');
         }
+      });
+      document.getElementById('btnResetAll').addEventListener('click', () => {
+        document.getElementById('resetConfirmBox').classList.toggle('hidden');
+      });
+      document.getElementById('btnCancelReset').addEventListener('click', () => {
+        document.getElementById('resetConfirmBox').classList.add('hidden');
+      });
+      document.getElementById('btnConfirmReset').addEventListener('click', () => {
+        state = createBlankState();
+        saveLocalAndSync(true);
+        document.getElementById('resetConfirmBox').classList.add('hidden');
+        closeSheet('sheetSettings');
+        showToast('Đã xóa toàn bộ dữ liệu trên máy');
       });
 
       // AI Coach
