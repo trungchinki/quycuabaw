@@ -1344,7 +1344,7 @@
       if (q.includes('15tr') || q.includes('15 triệu') || q.includes('sau tết')) {
         const diff = m.projectedPostTet - state.targetPostTet;
         return diff >= 0
-          ? `Dự báo sau Tết của bạn là ${fmtVND(m.projectedPostTet)} (vượt mục tiêu ${fmtShort(diff)}). Cứ giữ vững mức chi dưới ${fmtVND(m.safeToSpendDaily)}/ngày là chắc chắn đạt!`
+          ? `Dự báo sau Tết của bạn là ${fmtVND(m.projectedPostTet)} (vượt mục tiêu ${fmtShort(diff)}). Dự báo phụ thuộc vào thu nhập và chi tiêu thực tế.`
           : `Dự báo sau Tết đang là ${fmtVND(m.projectedPostTet)}, còn thiếu ${fmtShort(-diff)}. Bạn hãy bật "Chế độ đạt 15tr" ở trang Tổng quan hoặc tăng lương lên 9,5tr để xem mức tối ưu.`;
       }
       return `Số dư hiện tại là ${fmtVND(state.currentBalance)}. Để giữ mốc ${fmtVND(state.targetJan05)} ngày 05/01, hôm nay bạn nên tiêu tối đa ${fmtVND(m.safeToSpendDaily)} (còn ${m.daysToJan05} ngày).`;
@@ -1388,13 +1388,45 @@
       return wrap;
     }
 
+    function spendingForDay(date) {
+      const rows=state.transactions.filter(t=>t.date===date && t.type==='expense' && t.category!=='Đối soát');
+      const paid=rows.filter(t=>t.amount>0);
+      return {date,recorded:rows.length>0,paid,total:paid.reduce((n,t)=>n+t.amount,0)};
+    }
+
+    function dailyAnswer(text,today) {
+      const q=text.toLowerCase().normalize('NFD').replace(/[\u0300-\u036f]/g,'').replace(/đ/g,'d');
+      if(!/\b(chi|tieu|xai|ton|mua|het)\b/.test(q) ||
+         !/\b(nay|hn|hnay|qua|today|yesterday)\b|\d{1,2}[\/-]\d{1,2}/.test(q) ||
+         /\b(con|duoc|nen|toi da|han muc|vuot|du kien|neu|co the|du|so voi|va|tuan|thang|nhieu nhat|no|an uong|ca phe|xang|sang|trua|toi nay|thu nhap|den|tu|hon)\b/.test(q)) return null;
+      const match=q.match(/\b(\d{1,2})[\/-](\d{1,2})(?:[\/-](\d{4}))?\b/);
+      let date=today.date,label='Hôm nay';
+      if(match){
+        date=(match[3]||date.slice(0,4))+'-'+match[2].padStart(2,'0')+'-'+match[1].padStart(2,'0');
+        if(!Number.isFinite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)return 'Bạn kiểm tra lại ngày giúp mình nhé.';
+        label='Ngày';
+      }else if(/\b(qua|yesterday)\b/.test(q)&&!q.includes('nay')){
+        date=new Date(Date.parse(date)-86400000).toISOString().slice(0,10);
+        label='Hôm qua';
+      }
+      const day=spendingForDay(date);
+      const heading=label+' '+fmtDateShort(date);
+      if(!day.recorded)return heading+' chưa có khoản chi nào được ghi trong sổ.';
+      if(!day.total)return heading+' bạn đã ghi không chi tiêu (0₫).';
+      const list=day.paid.slice(0,8).map(t=>t.note+' '+fmtVND(t.amount)).join(', ');
+      return heading+' bạn đã chi '+fmtVND(day.total)+' cho '+day.paid.length+' khoản. '+list+(day.paid.length>8?' và '+(day.paid.length-8)+' khoản khác':'')+'.';
+    }
+
     async function sendChat(q) {
       const text = q.trim();
       if (!text) return;
       appendChat('user', text);
+      const today=spendingForDay(getTodayISO());
+      const answer=dailyAnswer(text,today);
+      if(answer){appendChat('ai','Theo sổ · '+answer);return;}
       const loading = appendChat('ai', 'Đang suy nghĩ...');
       const m = computeMetrics();
-      const prompt='Đơn vị VND. Số dư '+state.currentBalance+', hạn mức hôm nay '+m.safeToSpendDaily+', nợ còn lại '+m.unpaidDebts+', mục tiêu '+state.targetPostTet+', dự báo sau Tết '+m.projectedPostTet+'. Câu hỏi: '+text;
+      const prompt='Đơn vị VND. Hôm nay '+today.date+' đã ghi chi '+today.total+' cho '+today.paid.length+' khoản. Không suy ra chi từ số dư, hạn mức hoặc nợ. Nếu thiếu dữ liệu hãy nói rõ. Số dư '+state.currentBalance+', hạn mức hôm nay '+m.safeToSpendDaily+', nợ còn lại '+m.unpaidDebts+', mục tiêu '+state.targetPostTet+', dự báo sau Tết '+m.projectedPostTet+'. Câu hỏi: '+text;
       loading.lastElementChild.textContent=await coach('chat',prompt,buildLocalCoachReply(text));
       document.getElementById('chatMessages').scrollTop = document.getElementById('chatMessages').scrollHeight;
     }
